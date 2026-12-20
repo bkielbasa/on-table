@@ -1,0 +1,25 @@
+[package]
+name = "on-table"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+name = "on_table"
+
+[[bin]]
+name = "on-table"
+path = "src/main.rs"
+
+[dependencies]
+macroquad = { version = "0.4", default-features = false }
+
+[build-dependencies]
+cc = "1"
+
+[profile.dev]
+opt-level = 2
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
