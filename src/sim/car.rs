@@ -12,6 +12,9 @@ const HOP: f32 = 310.0;
 const SPRING: f32 = 520.0;
 const LOW_HEIGHT: f32 = 13.0;
 pub const SPIN_TIME: f32 = 0.8;
+/// How long a snail lasts, and the share of its top speed a car is left with.
+pub const SNAIL_TIME: f32 = 4.0;
+const SNAIL_PACE: f32 = 0.3;
 const FALL_TIME: f32 = 1.0;
 /// Further than this past the road edge and driving stops counting as progress.
 const STRAY: f32 = 230.0;
@@ -29,12 +32,20 @@ pub enum Item {
     Oil,
     /// Stops the next slick or snail.
     Shield,
-    /// Slows down the car ahead.
+    /// Slows down the car ahead; for the leader, the car behind.
     Snail,
+    /// A jump further along the road.
+    Teleport,
+    /// A box left behind that looks like a bonus and spins whoever takes it.
+    Trap,
+    /// Spins every car close by.
+    Shock,
+    /// Flies straight ahead and spins the first car it meets.
+    Rocket,
 }
 
 impl Item {
-    pub const ALL: [Item; 4] = [Item::Turbo, Item::Oil, Item::Shield, Item::Snail];
+    pub const ALL: [Item; 8] = [Item::Turbo, Item::Oil, Item::Shield, Item::Snail, Item::Teleport, Item::Trap, Item::Shock, Item::Rocket];
     pub fn code(item: Option<Item>) -> u8 { item.map_or(0, |i| 1 + Item::ALL.iter().position(|&a| a == i).unwrap() as u8) }
     pub fn from_code(c: usize) -> Option<Item> { c.checked_sub(1).and_then(|k| Item::ALL.get(k).copied()) }
 }
@@ -77,7 +88,10 @@ pub struct Input {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Event { Hop, Spring, Land, Hit(f32), Bump, Splash(Goo), Boost, Fall, Respawn, Lap, Finish, Crate, Pickup(Item), Use(Item), Spin, Slowed, Blocked }
+pub enum Event { Hop, Spring, Land, Hit(f32), Bump, Splash(Goo), Boost, Fall, Respawn, Lap, Finish, Crate, Pickup(Item), Use(Item), Spin, Slowed, Blocked, /// Left the given place by teleport.
+    Warp(Vec2), /// Lost a life in a battle.
+    Life, /// Lost the last one.
+    Out }
 
 #[derive(Clone, Debug)]
 pub struct Car {
@@ -115,6 +129,8 @@ pub struct Car {
     pub aim: u8,
     pub lost: f32,
     pub wrong_way: f32,
+    /// In a battle there is no way round: the car may go anywhere on the table.
+    pub free: bool,
     pub finished: Option<f32>,
     pub laps: Vec<f32>,
     bump_wait: f32,
@@ -182,7 +198,7 @@ impl Car {
         let heading = track.dirs[i].to_angle();
         Car {
             pos, vel: Vec2::ZERO, heading, z: 0.0, vz: 0.0, grounded: true, falling: None, progress, lateral: side,
-            ghost: 0.0, boost: 0.0, goo: None, slip: 0.0, power: 1.0, tune: Tune::PLAIN, item: None, shield: 0.0, slow: 0.0, spin: 0.0, used: 0, last: None, aim: u8::MAX, lost: 0.0, wrong_way: 0.0, finished: None,
+            ghost: 0.0, boost: 0.0, goo: None, slip: 0.0, power: 1.0, tune: Tune::PLAIN, item: None, shield: 0.0, slow: 0.0, spin: 0.0, used: 0, last: None, aim: u8::MAX, lost: 0.0, wrong_way: 0.0, free: false, finished: None,
             laps: vec![], bump_wait: 0.0, hop_wait: 0.0, offset: Vec2::ZERO, old: (pos, heading, 0.0),
         }
     }
@@ -247,7 +263,7 @@ impl Car {
             let tune = self.tune;
             let ease = |v: f32| (1.0 - (1.0 - v) * tune.rough).max(0.1);
             let (mut grip, mut pull, mut top) = (grip * tune.grip, ease(pull), ease(top));
-            if self.slow > 0.0 { top *= 0.5; }
+            if self.slow > 0.0 { top *= SNAIL_PACE; }
             if self.spin > 0.0 { (grip, pull) = (0.6, 0.15); }
             let boost = if self.boost > 0.0 { 1.4 } else { 1.0 };
             let top = TOP_SPEED * self.power * tune.top * top * boost;
@@ -258,7 +274,7 @@ impl Car {
                 else if along > -REVERSE_SPEED { along -= ACCEL * 0.7 * pull * -input.throttle * dt; }
             }
             // Drag settles the car at its top speed; above that it bites harder.
-            let drag = ACCEL * tune.accel / (TOP_SPEED * tune.top) * along + if along > top { (along - top) * 4.0 } else { 0.0 };
+            let drag = ACCEL * tune.accel / (TOP_SPEED * tune.top) * along + if along > top { (along - top) * if self.slow > 0.0 { 9.0 } else { 4.0 } } else { 0.0 };
             along -= drag * dt * if input.throttle == 0.0 { 1.2 } else { pull };
             across *= (-grip * dt).exp();
             self.slip = across.abs();
@@ -350,6 +366,19 @@ impl Car {
         out.push(Event::Respawn);
     }
 
+    /// Appears at sample `i` of the road, having driven `gain` further, at the speed it had.
+    pub fn warp(&mut self, track: &Track, i: usize, gain: f32) {
+        let speed = self.speed().max(300.0);
+        self.progress += gain;
+        self.pos = track.center[i];
+        self.heading = track.dirs[i].to_angle();
+        self.vel = track.dirs[i] * speed;
+        (self.z, self.vz, self.grounded, self.lateral) = (24.0, 0.0, false, 0.0);
+        (self.ghost, self.spin, self.lost, self.wrong_way) = (0.5, 0.0, 0.0, 0.0);
+        self.offset = Vec2::ZERO;
+        self.old = (self.pos, self.heading, self.z);
+    }
+
     fn collide(&mut self, track: &Track, rollers: &[Vec2], out: &mut Vec<Event>) {
         const R: f32 = 17.0;
         for end in [15.0, -15.0] {
@@ -392,6 +421,13 @@ impl Car {
     }
 
     fn follow_track(&mut self, track: &Track, dt: f32, out: &mut Vec<Event>) {
+        if self.free {
+            // Wherever the car is, the nearest piece of road is where it counts as being.
+            let i = (0..track.center.len()).min_by(|&a, &b| track.center[a].distance_squared(self.pos).total_cmp(&track.center[b].distance_squared(self.pos))).unwrap_or(0);
+            self.progress = i as f32 * STEP;
+            self.lateral = (self.pos - track.center[i]).dot(track.dirs[i].perp());
+            return;
+        }
         let (moved, side) = track.locate(self.pos, self.sample());
         self.lateral = side;
         let i = track.wrap(self.sample().floor() as isize);

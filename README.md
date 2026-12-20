@@ -47,10 +47,22 @@ Rows of wrapped boxes lie across the road. Driving through one gives you a bonus
 
 - Turbo: a burst of speed.
 - Oil: a slick behind you. Whoever drives into it spins once round.
-- Shield: stops the next slick or snail, for 8 seconds.
-- Snail: the car ahead of you crawls for a while. The leader never gets one.
+- Shield: stops the next hit of any kind, for 8 seconds.
+- Snail: the nearest car ahead of you crawls at a third of its speed for 4 seconds, with a snail over its roof. If you lead, it goes to the car behind you, so it is never wasted.
+- Rocket: flies straight ahead, leans a little towards a car in its way, and spins the first one it meets. Tall things stop it.
+- Shock: spins every car close to you.
+- Trap: leaves a box that looks like a bonus, but with a purple ribbon instead of a red one. Whoever takes it spins.
+- Teleport: puts you a good way further down the road, landing in a safe place. If there is none ahead, you keep it.
 
+A line on the screen says whom you hit and who hit you. The leader gets only oil, a shield, a trap or a turbo.
 Computer drivers use them too. Bonuses work in network games; there are none in the time trial.
+
+## Battle
+Press B in the menu (V for two players on a split screen). There are no laps: four cars on a small table, three balloons each.
+Being spun by anything or falling off the table costs a balloon; the last car with one wins. Boxes give mostly weapons,
+and the teleport takes you to a random place. After two minutes only weapons are left in the boxes; after four the car with
+the most balloons wins. Enter on the results goes to the next table (a cutting board, then a workbench split in two by a gap).
+Battles are played on one computer only.
 
 ## Two players
 Press 2 in the menu. The window is split: the left half drives with WASD (hop Left Shift, bonus E, back on track Q), the right half

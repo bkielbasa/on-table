@@ -20,7 +20,7 @@ pub use crate::sim::car::PAINTS;
 use crate::sim::car::PLAIN;
 const MAGIC: &[u8; 4] = b"OTBL";
 /// Both sides must run the same version of the rules and the map. Raise it when either changes.
-const VERSION: u8 = 8;
+const VERSION: u8 = 9;
 const SILENCE: Duration = Duration::from_secs(5);
 const FRAME: Duration = Duration::from_millis(15);
 const SLOW: Duration = Duration::from_millis(250);

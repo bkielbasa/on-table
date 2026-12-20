@@ -15,7 +15,7 @@ use on_table::net::{self, Client, Finder, Host, Refusal, Seat, Status, HOST_SLOT
 use on_table::profile;
 use on_table::progress::{Progress, Reward, CAR_GOAL, CHAMPION, RACER, TRUCK};
 use on_table::sim::{car::PLAIN, race::{CARS, COUNTDOWN, DEFAULT_LAPS, MAX_LAPS}, Difficulty, Event, Input, Item, Phase, Race, Track, Tune, DT};
-use on_table::tracks::MAPS;
+use on_table::tracks::{ARENAS, MAPS};
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -42,7 +42,8 @@ enum Place { Ready(Rc<Track>, View), Coming(mpsc::Receiver<(Track, Vec<Picture>)
 fn prepare(map: usize) -> Place {
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
-        let track = (MAPS[map].build)();
+        // After the maps come the tables for battles.
+        let track = if map < MAPS.len() { (MAPS[map].build)() } else { (ARENAS[map - MAPS.len()].build)() };
         let pictures = paint_map(&track);
         let _ = tx.send((track, pictures));
     });
@@ -79,6 +80,10 @@ struct Game {
     /// What the race on screen has unlocked.
     news: Vec<Reward>,
     mode: Mode,
+    /// A fight instead of a race: which table it is on, and the map to go back to afterwards.
+    battle: bool,
+    arena: usize,
+    home: usize,
     /// Left and right swapped, for those who know the maps too well.
     mirror: bool,
     /// The best lap against the clock on each map, the folder they are kept in, and the lap being driven.
@@ -110,11 +115,11 @@ impl Game {
     fn new(art: Art) -> Game {
         // The first map is needed now; the others can be finished while the menu is up.
         let (track, view) = prepare(0).open(&art);
-        let places = (0..MAPS.len()).map(|i| if i == 0 { Place::InUse } else { prepare(i) }).collect();
+        let places = (0..MAPS.len() + ARENAS.len()).map(|i| if i == 0 { Place::InUse } else { prepare(i) }).collect();
         let race = Race::new(track.clone(), None, Difficulty::Normal, DEFAULT_LAPS, 7);
         let fx = Effects::new(&track);
         let mut g = Game {
-            art, places, map: 0, cup: None, progress: Progress::default(), progress_file: None, news: vec![], mode: Mode::Race, mirror: false, ghosts: vec![None; MAPS.len()], ghost_dir: None, recorder: Recorder::default(), lap_note: None, track, view, race, fx, seats: vec![], me: BACK, chosen: 0, name: String::new(), level: Difficulty::Normal, laps: DEFAULT_LAPS,
+            art, places, map: 0, cup: None, progress: Progress::default(), progress_file: None, news: vec![], mode: Mode::Race, battle: false, arena: 0, home: 0, mirror: false, ghosts: vec![None; MAPS.len()], ghost_dir: None, recorder: Recorder::default(), lap_note: None, track, view, race, fx, seats: vec![], me: BACK, chosen: 0, name: String::new(), level: Difficulty::Normal, laps: DEFAULT_LAPS,
             link: Link::Alone, race_no: 0, left_over: 0.0, latch: [Input::default(); 2],
         };
         g.restart(false);
@@ -130,7 +135,16 @@ impl Game {
         self.map = map;
     }
 
-    fn map_name(&self) -> &'static str { let n = MAPS[self.map].name; tr(n.0, n.1) }
+    fn map_name(&self) -> &'static str { let n = if self.map < MAPS.len() { MAPS[self.map].name } else { ARENAS[self.map - MAPS.len()].name }; tr(n.0, n.1) }
+
+    /// Starts a fight for one or two people on the next table.
+    fn start_battle(&mut self, mode: Mode) {
+        if !self.battle { self.home = self.map; }
+        self.battle = true;
+        self.set_map(MAPS.len() + self.arena);
+        self.mode = mode;
+        self.restart(true);
+    }
 
     /// What Enter in the menu or the lobby would start.
     fn title(&self) -> String {
@@ -217,6 +231,11 @@ impl Game {
 
     /// Ends whatever is being raced. A championship begun again starts from nothing.
     fn stop(&mut self) {
+        if self.battle {
+            self.battle = false;
+            self.arena = (self.arena + 1) % ARENAS.len();
+            self.set_map(self.home);
+        }
         if self.cup.is_some() { self.cup = Some(Cup::new(self.open())); self.set_map(0); }
         self.restart(false);
         self.tell_guests();
@@ -229,6 +248,11 @@ impl Game {
 
     /// After a race: the same again, or the next race of the championship, or the podium.
     fn go_on(&mut self) -> Screen {
+        if self.battle {
+            self.arena = (self.arena + 1) % ARENAS.len();
+            self.start_battle(self.mode);
+            return Screen::Race;
+        }
         if let Some(c) = &mut self.cup {
             c.count(&self.race.order());
             if c.done() {
@@ -255,6 +279,7 @@ impl Game {
 
     /// In a championship every person's result counts, so the host waits for them, but not for ever.
     fn may_go_on(&self) -> bool {
+        if self.battle { return true; }
         let Some(mine) = self.race.cars[self.me].finished else { return false };
         self.cup.is_none() || self.race.time - mine > 30.0 || (0..CARS).all(|i| !self.seats[i].human || self.race.cars[i].finished.is_some())
     }
@@ -272,7 +297,7 @@ impl Game {
 
     fn race(&self, player: Option<usize>, laps: usize) -> Race {
         let seed = (macroquad::miniquad::date::now() * 1000.0) as u64 as u32;
-        Race::new(self.track.clone(), player, self.level, laps, seed)
+        if self.battle { Race::battle(self.track.clone(), player, self.level, seed) } else { Race::new(self.track.clone(), player, self.level, laps, seed) }
     }
 
     /// Sets up a race on this computer only; without a player it is the show behind the menus.
@@ -394,7 +419,8 @@ impl Game {
 
     /// True once everyone at this keyboard is home.
     fn finished(&self) -> bool {
-        let home = |i: usize| self.race.cars[i].finished.is_some();
+        let home = |i: usize| self.race.cars[i].finished.is_some() || self.race.out(i);
+        if self.battle && self.race.over() { return self.race.player.is_some(); }
         self.race.player.is_some() && home(self.me) && self.race.second.map_or(true, home)
     }
 
@@ -455,7 +481,7 @@ impl Game {
             else if before == 0.0 || before.floor() != self.race.clock.floor() { audio::play(Sfx::Beep, 0.9); }
         }
         let won = playing && self.race.events.iter().any(|&(i, e)| i == self.me && e == Event::Finish) && self.race.position(self.me) == 1;
-        if won {
+        if won && !self.battle {
             let got = self.progress.race_won(self.map, self.hard());
             self.keep(got);
         }
@@ -478,6 +504,10 @@ impl Game {
                 Event::Crate if !mine => audio::play(Sfx::Select, 0.4 * near),
                 Event::Use(Item::Shield) | Event::Blocked => audio::play(Sfx::Shield, 0.8 * near),
                 Event::Spin | Event::Slowed => audio::play(Sfx::Oops, 0.9 * near),
+                Event::Use(Item::Rocket) => audio::play(Sfx::Rocket, 0.8 * near),
+                Event::Use(Item::Shock) | Event::Warp(_) => audio::play(Sfx::Zap, 0.9 * near),
+                Event::Out if mine => audio::play(Sfx::Lose, 1.0),
+                Event::Out => audio::play(Sfx::Fall, 0.8),
                 Event::Lap if mine => audio::play(Sfx::Lap, 0.8),
                 Event::Finish if mine => audio::play(if self.race.position(i) == 1 { Sfx::Win } else { Sfx::Lose }, 1.0),
                 _ => {}
@@ -517,7 +547,7 @@ impl Game {
             if last.is_some() { hud::unlocked(&self.view, &self.news_lines(), screen_height() * 0.66); }
             return;
         }
-        let stage = self.cup.as_ref().map(|c| format!("{}/{}   {}", c.round + 1, c.races, self.map_name()));
+        let stage = self.cup.as_ref().filter(|_| !self.battle).map(|c| format!("{}/{}   {}", c.round + 1, c.races, self.map_name()));
         match self.race.second {
             Some(other) => {
                 let half = screen_width() / 2.0;
@@ -545,6 +575,7 @@ impl Game {
     fn draw_results(&self) {
         let last = self.cup.as_ref().is_some_and(|c| c.round + 1 == c.races);
         let keys = match self.link {
+            _ if self.battle => tr("ENTER  NEXT TABLE     ESC  MENU", "ENTER  NASTĘPNY STÓŁ     ESC  MENU"),
             Link::Host(_) if !self.may_go_on() => tr("WAITING FOR THE OTHERS     ESC  END THE CHAMPIONSHIP", "CZEKAMY NA POZOSTAŁYCH     ESC  ZAKOŃCZ MISTRZOSTWA"),
             Link::Alone | Link::Host(_) if last => tr("ENTER  PODIUM     ESC  END THE CHAMPIONSHIP", "ENTER  PODIUM     ESC  ZAKOŃCZ MISTRZOSTWA"),
             Link::Alone | Link::Host(_) if self.cup.is_some() => tr("ENTER  NEXT RACE     ESC  END THE CHAMPIONSHIP", "ENTER  NASTĘPNY WYŚCIG     ESC  ZAKOŃCZ MISTRZOSTWA"),
@@ -552,7 +583,7 @@ impl Game {
             Link::Host(_) => tr("ENTER  RACE AGAIN     ESC  START LINE", "ENTER  JESZCZE RAZ     ESC  POCZEKALNIA"),
             Link::Guest(_) => tr("WAITING FOR THE HOST     ESC  LEAVE", "CZEKAMY NA GOSPODARZA     ESC  WYJDŹ"),
         };
-        hud::results(&self.view, &self.race, &self.paints(), self.me, &self.names(), self.cup.as_ref(), keys);
+        hud::results(&self.view, &self.race, &self.paints(), self.me, &self.names(), self.cup.as_ref().filter(|_| !self.battle), keys);
         hud::unlocked(&self.view, &self.news_lines(), hud::over_results());
     }
 
@@ -738,6 +769,11 @@ async fn main() {
                     game.restart(true);
                     next = Some(Screen::Race);
                 }
+                let fight = if is_key_pressed(B) { Some(Mode::Race) } else if is_key_pressed(V) { Some(Mode::Duo) } else { None };
+                if let Some(mode) = fight {
+                    game.start_battle(mode);
+                    next = Some(Screen::Race);
+                }
             }
             Screen::Online => {
                 search.typing();
@@ -904,6 +940,37 @@ async fn screenshots(mut game: Game, dir: &str) {
         next_frame().await;
     }
     game.progress = Progress::default();
+
+    // Battles on every table, the second one for two: ONTABLE_BATTLE=1.
+    if std::env::var("ONTABLE_BATTLE").is_ok() {
+        game.draw(0.1);
+        game.draw_menu(0.0);
+        save("battle-menu");
+        next_frame().await;
+        for (a, mode) in [Mode::Race, Mode::Duo].into_iter().enumerate() {
+            if a == 0 { game.start_battle(mode); } else { game.mode = mode; game.go_on(); }
+            game.race.autopilot = true;
+            let mut k = 0;
+            while !game.finished() && game.race.time < 600.0 {
+                for _ in 0..6 { game.advance(1.0 / 60.0, [Input::default(); 2]); }
+                if (game.race.clock * 10.0) as i32 % 80 < 1 && k < 5 || !game.race.shots.is_empty() && k < 8 && (game.race.clock * 10.0) as i32 % 9 == 0 {
+                    game.draw(1.0 / 60.0);
+                    game.draw_race();
+                    save(&format!("battle{a}-{k}"));
+                    k += 1;
+                    next_frame().await;
+                }
+            }
+            println!("battle {a} on {}: over {} after {:.0}s, lives {:?}, order {:?}", game.map_name(), game.race.over(), game.race.time, game.race.lives, game.race.order());
+            game.draw(1.0 / 60.0);
+            game.draw_results();
+            save(&format!("battle{a}-result"));
+            next_frame().await;
+        }
+        game.stop();
+        println!("back on {}", game.map_name());
+        return;
+    }
 
     // Two players at one keyboard, then laps against the clock in a mirror: ONTABLE_MODES=1.
     if std::env::var("ONTABLE_MODES").is_ok() {

@@ -1,6 +1,6 @@
-use macroquad::math::Vec2;
+use macroquad::math::{vec2, Vec2};
 use on_table::sim::{car::*, race::*, track::*, DT};
-use on_table::tracks::{bathroom::morning_rush, desk::overtime, garage::late_shift, garden::garden_party, kitchen::breakfast_rush, MAPS};
+use on_table::tracks::{bathroom::morning_rush, desk::overtime, garage::late_shift, garden::garden_party, kitchen::breakfast_rush, ARENAS, MAPS};
 use std::rc::Rc;
 
 fn run(car: &mut Car, t: &Track, input: Input, secs: f32) -> Vec<Event> {
@@ -349,13 +349,24 @@ fn snail_slows_the_car_ahead_and_turbo_speeds_up() {
     r.cars[1].item = Some(Item::Snail);
     r.step(Input { throttle: 1.0, ..Input::default() }, DT);
     assert!(r.events.contains(&(0, Event::Slowed)) && r.cars[0].slow > 2.0 && r.cars[1].aim == 0, "{:?}", r.events);
+    assert!(r.strikes.iter().any(|s| s.by == 1 && s.on == 0 && !s.blocked));
     let mut plain = started(&t);
     plain.step(GO, DT);
     for q in [&mut r, &mut plain] {
         q.cars[0].vel = q.cars[0].forward() * 600.0;
         for _ in 0..(0.4 / DT) as usize { q.step(GO, DT); }
     }
-    assert!(r.cars[0].speed() < plain.cars[0].speed() * 0.75, "{} {}", r.cars[0].speed(), plain.cars[0].speed());
+    assert!(r.cars[0].speed() < plain.cars[0].speed() * 0.5, "{} {}", r.cars[0].speed(), plain.cars[0].speed());
+    // A snail costs its victim more than a thousand units of road.
+    for q in [&mut r, &mut plain] { for _ in 0..(4.0 / DT) as usize { q.cars[0].step(GO, &t, &[], DT, &mut vec![]); } }
+    let lost = plain.cars[0].progress - r.cars[0].progress;
+    assert!(lost > 1000.0, "{lost}");
+
+    // The leader's snail is not wasted: it goes to the car behind.
+    let mut r = started(&t);
+    r.cars[0].item = Some(Item::Snail);
+    r.step(Input { item: true, ..GO }, DT);
+    assert!(r.cars[0].item.is_none() && r.cars[1].slow > 2.0, "{:?}", r.events);
 
     let mut r = started(&t);
     r.cars[0].item = Some(Item::Turbo);
@@ -414,4 +425,80 @@ fn a_computer_driver_laps_alone() {
         wrong |= !(map.medal > best[2] * 1.01 && map.medal < best[2] * 1.1);
     }
     assert!(!wrong);
+}
+
+#[test]
+fn teleport_jumps_ahead_and_a_trap_spins_whoever_takes_it() {
+    let t = Rc::new(breakfast_rush());
+    let mut r = started(&t);
+    let before = r.cars[0].progress;
+    r.cars[0].item = Some(Item::Teleport);
+    r.step(Input { item: true, ..GO }, DT);
+    let gain = r.cars[0].progress - before;
+    assert!(gain > 300.0 && gain <= WARP + 20.0, "{gain}");
+    assert!(r.events.iter().any(|e| matches!(e, (0, Event::Warp(_)))) && t.edge_distance(r.cars[0].pos) > 80.0);
+
+    let mut r = started(&t);
+    r.cars[0].item = Some(Item::Trap);
+    r.step(Input { item: true, ..GO }, DT);
+    assert!(r.slicks.len() == 1 && r.slicks[0].fake);
+    r.cars[1].item = None;
+    r.cars[1].pos = r.slicks[0].pos;
+    r.step(GO, DT);
+    assert!(r.events.contains(&(1, Event::Spin)) && r.slicks.is_empty(), "{:?}", r.events);
+}
+
+#[test]
+fn a_rocket_hits_the_car_in_front_and_a_shock_those_around() {
+    let t = Rc::new(breakfast_rush());
+    let mut r = started(&t);
+    let (p, f) = (r.cars[0].pos, r.cars[0].forward());
+    r.cars[1].pos = p + f * 300.0;
+    r.cars[2].pos = p - f * 300.0;
+    r.cars[3].pos = p + f.perp() * 120.0;
+    for c in &mut r.cars { c.item = None; c.vel = Vec2::ZERO; }
+    r.cars[0].item = Some(Item::Rocket);
+    r.step(Input { item: true, ..Input::default() }, DT);
+    assert_eq!(r.shots.len(), 1);
+    for _ in 0..(0.4 / DT) as usize { r.step(Input::default(), DT); if r.cars[1].spin > 0.0 { break; } }
+    assert!(r.cars[1].spin > 0.0 && r.shots.is_empty() && r.cars[2].spin == 0.0 && r.cars[3].spin == 0.0);
+
+    let mut r = started(&t);
+    let p = r.cars[0].pos;
+    r.cars[1].pos = p + vec2(0.0, SHOCK_REACH - 40.0);
+    r.cars[2].pos = p + vec2(0.0, -SHOCK_REACH - 80.0);
+    r.cars[0].item = Some(Item::Shock);
+    r.step(Input { item: true, ..Input::default() }, DT);
+    assert!(r.cars[1].spin > 0.0 && r.cars[2].spin == 0.0 && r.cars[0].spin == 0.0);
+}
+
+#[test]
+fn a_battle_takes_lives_and_ends_with_one_car_left() {
+    for arena in &ARENAS {
+        println!("{}", arena.name.0);
+        let t = Rc::new((arena.build)());
+        assert!(t.crates.len() >= 12 && t.crates.iter().all(|&c| t.edge_distance(c) > 60.0 && t.solids.iter().all(|s| s.shape.sdf(c) > 30.0)));
+        // A hit and a fall each cost a life.
+        let mut r = Race::battle(t.clone(), Some(3), Difficulty::Normal, 3);
+        r.clock = COUNTDOWN;
+        assert_eq!(r.lives, vec![LIVES; CARS]);
+        r.cars[0].item = Some(Item::Shock);
+        r.cars[1].pos = r.cars[0].pos + vec2(0.0, 80.0);
+        for _ in 0..(1.5 / DT) as usize { r.step(Input::default(), DT); if r.lives[1] < LIVES { break; } }
+        assert_eq!(r.lives[1], LIVES - 1, "{:?}", r.events);
+        r.cars[3].pos = vec2(-500.0, -500.0);
+        for _ in 0..(0.5 / DT) as usize { r.step(Input::default(), DT); }
+        assert_eq!(r.lives[3], LIVES - 1);
+
+        // Left alone, the computer drivers fight it out.
+        for seed in 1..4 {
+            let mut r = Race::battle(t.clone(), None, Difficulty::Normal, seed);
+            r.clock = COUNTDOWN;
+            while !r.over() && r.time < 600.0 { r.step(Input::default(), DT); }
+            println!("seed {seed}: over after {:.0}s, lives {:?}", r.time, r.lives);
+            assert!(r.over(), "still fighting: {:?}", r.lives);
+            let winner = r.order()[0];
+            assert!(!r.out(winner) && r.cars[winner].finished.is_some() && r.events.contains(&(winner, Event::Finish)));
+        }
+    }
 }

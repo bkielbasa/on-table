@@ -1,4 +1,5 @@
 //! One file per map. To add a room, describe it with a `Builder` and list it here.
+pub mod arena;
 pub mod bathroom;
 pub mod desk;
 pub mod garage;
@@ -29,6 +30,17 @@ pub const MAPS: [Map; 7] = [
     Map { id: "garden", name: ("GARDEN - GARDEN PARTY", "OGRÓD - PIKNIK"), locked: true, medal: 84.0, build: garden::garden_party },
     Map { id: "lounge", name: ("LIVING ROOM - MOVIE NIGHT", "SALON - WIECZÓR FILMOWY"), locked: true, medal: 90.5, build: lounge::movie_night },
     Map { id: "playroom", name: ("PLAYROOM - PLAYTIME", "POKÓJ DZIECIĘCY - CZAS ZABAWY"), locked: true, medal: 100.5, build: playroom::playtime },
+];
+
+/// A small table for a battle.
+pub struct Arena {
+    pub name: (&'static str, &'static str),
+    pub build: fn() -> Track,
+}
+
+pub const ARENAS: [Arena; 2] = [
+    Arena { name: ("BATTLE - CUTTING BOARD", "BITWA - DESKA DO KROJENIA"), build: arena::cutting_board },
+    Arena { name: ("BATTLE - WORKBENCH", "BITWA - STÓŁ WARSZTATOWY"), build: arena::workbench },
 ];
 
 /// How many maps, counted from the first, can be chosen, given the maps a race has been won on.

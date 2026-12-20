@@ -111,11 +111,43 @@ pub fn item_icon(item: Item, c: Vec2, r: f32) {
             draw_circle(c.x + 0.12 * r, c.y, 0.6 * r, color(0xB5651D, 1.0));
             draw_circle_lines(c.x + 0.12 * r, c.y, 0.32 * r, 0.1 * r, color(0x7A3F10, 1.0));
         }
+        Item::Teleport => {
+            draw_circle_lines(c.x, c.y, 0.8 * r, 0.14 * r, color(0x9B5DE5, 1.0));
+            draw_circle_lines(c.x, c.y, 0.45 * r, 0.12 * r, color(0x2EC4B6, 1.0));
+            draw_circle(c.x, c.y, 0.14 * r, color(0x9B5DE5, 1.0));
+        }
+        Item::Trap => {
+            draw_rectangle(c.x - 0.72 * r, c.y - 0.72 * r, 1.44 * r, 1.44 * r, color(0xFFC93C, 1.0));
+            draw_rectangle(c.x - 0.72 * r, c.y - 0.13 * r, 1.44 * r, 0.26 * r, color(0x9B3FD0, 1.0));
+            draw_rectangle(c.x - 0.13 * r, c.y - 0.72 * r, 0.26 * r, 1.44 * r, color(0x9B3FD0, 1.0));
+            draw_circle(c.x, c.y, 0.3 * r, color(INK, 1.0));
+            draw_circle(c.x, c.y, 0.13 * r, color(0xFF5A4D, 1.0));
+        }
+        Item::Shock => {
+            tri(vec2(0.3, -1.0), vec2(-0.6, 0.18), vec2(0.12, 0.18), color(0xFF8A1F, 1.0));
+            tri(vec2(-0.3, 1.0), vec2(0.6, -0.18), vec2(-0.12, -0.18), color(0xFF8A1F, 1.0));
+        }
+        Item::Rocket => {
+            let red = color(0xE8453C, 1.0);
+            tri(vec2(0.0, 1.0), vec2(-0.26, 0.5), vec2(0.26, 0.5), color(0xFF8A1F, 1.0));
+            tri(vec2(-0.36, 0.1), vec2(-0.8, 0.62), vec2(-0.36, 0.56), red);
+            tri(vec2(0.36, 0.1), vec2(0.8, 0.62), vec2(0.36, 0.56), red);
+            draw_rectangle(c.x - 0.38 * r, c.y - 0.38 * r, 0.76 * r, 0.94 * r, color(0x5A6270, 1.0));
+            tri(vec2(0.0, -1.0), vec2(-0.38, -0.36), vec2(0.38, -0.36), red);
+        }
     }
 }
 
+/// A life in a battle.
+pub fn balloon(c: Vec2, r: f32, paint: u32) {
+    draw_triangle(vec2(c.x, c.y + r * 0.8), vec2(c.x - r * 0.3, c.y + r * 1.3), vec2(c.x + r * 0.3, c.y + r * 1.3), color(paint, 1.0));
+    draw_circle(c.x, c.y, r + r * 0.14, color(INK, 1.0));
+    draw_circle(c.x, c.y, r, color(paint, 1.0));
+    draw_circle(c.x - r * 0.35, c.y - r * 0.35, r * 0.24, color(0xFFFFFF, 0.75));
+}
+
 fn item_name(item: Item) -> &'static str {
-    match item { Item::Turbo => tr("TURBO", "TURBO"), Item::Oil => tr("OIL", "OLEJ"), Item::Shield => tr("SHIELD", "TARCZA"), Item::Snail => tr("SNAIL", "ŚLIMAK") }
+    match item { Item::Turbo => tr("TURBO", "TURBO"), Item::Oil => tr("OIL", "OLEJ"), Item::Shield => tr("SHIELD", "TARCZA"), Item::Snail => tr("SNAIL", "ŚLIMAK"), Item::Teleport => tr("TELEPORT", "TELEPORT"), Item::Trap => tr("TRAP", "PUŁAPKA"), Item::Shock => tr("SHOCK", "WSTRZĄS"), Item::Rocket => tr("ROCKET", "RAKIETA") }
 }
 
 /// `stage` is announced during the countdown.
@@ -124,7 +156,16 @@ pub fn race(v: &View, race: &Race, paint: &[usize], me: usize, names: &[String],
     let (left, right, mid) = (pane.x, pane.x + pane.w, pane.x + pane.w / 2.0);
     let put = |t: &str, x: f32, y: f32, size: f32, c: Color, a: Align| text(f, t, x, y, size * s / scale(), c, a);
     let car = &race.cars[me];
-    if car.finished.is_none() {
+    let battle = race.is_battle();
+    if battle {
+        for k in 0..race.lives[me] { balloon(vec2(left + (46.0 + k as f32 * 48.0) * s, 54.0 * s), 18.0 * s, CAR_COLORS[paint[me]]); }
+        put(tr("BATTLE", "BITWA"), right - 24.0 * s, 48.0 * s, 38.0, WHITE, Align::Right);
+        let rush = race.time > on_table::sim::race::BATTLE_RUSH;
+        put(&clock((on_table::sim::race::BATTLE_LIMIT - race.time).max(0.0)), right - 24.0 * s, 84.0 * s, 28.0, if rush { color(0xFF5A4D, 1.0) } else { WHITE }, Align::Right);
+        if rush && race.time < on_table::sim::race::BATTLE_RUSH + 3.0 && (race.time * 4.0) as i32 % 2 == 0 { put(tr("SHOWDOWN: WEAPONS ONLY!", "DOGRYWKA: SAMA BROŃ!"), mid, h * 0.3, 54.0, color(0xFF5A4D, 1.0), Align::Center); }
+        if race.out(me) { put(tr("YOU ARE OUT!", "ODPADASZ!"), mid, h * 0.3, 60.0, color(0xFF5A4D, 1.0), Align::Center); }
+        else if car.finished.is_some() && pane.shared() { put(tr("YOU WIN!", "WYGRANA!"), mid, h * 0.3, 60.0, color(GOLD, 1.0), Align::Center); }
+    } else if car.finished.is_none() {
         let pos = race.position(me);
         put(ordinal(pos), left + 24.0 * s, 78.0 * s, 72.0, if pos == 1 { color(GOLD, 1.0) } else { WHITE }, Align::Left);
         put(&format!("{} {}/{}", tr("LAP", "OKRĄŻENIE"), race.lap(me), race.laps), right - 24.0 * s, 48.0 * s, 38.0, WHITE, Align::Right);
@@ -138,10 +179,21 @@ pub fn race(v: &View, race: &Race, paint: &[usize], me: usize, names: &[String],
         let y = (112.0 + k as f32 * 26.0) * s;
         draw_rectangle(left + 24.0 * s, y, 18.0 * s, 18.0 * s, color(CAR_COLORS[paint[i]], 1.0));
         draw_rectangle_lines(left + 24.0 * s, y, 18.0 * s, 18.0 * s, 3.0 * s, color(INK, 1.0));
-        put(&names[i], left + 50.0 * s, y + 16.0 * s, 18.0, if i == me { color(GOLD, 1.0) } else { WHITE }, Align::Left);
+        put(&names[i], left + 50.0 * s, y + 16.0 * s, 18.0, if race.out(i) { color(0x8E97A6, 1.0) } else if i == me { color(GOLD, 1.0) } else { WHITE }, Align::Left);
+        if battle { for l in 0..race.lives[i] { balloon(vec2(left + (216.0 + l as f32 * 19.0) * s, y + 8.0 * s), 6.5 * s, CAR_COLORS[paint[i]]); } }
     }
     minimap(race, paint, me, pane, s);
-    if race.items && car.finished.is_none() {
+    // Who got whom, for a moment.
+    if let Some(hit) = race.strikes.iter().rev().find(|k| (k.by == me) != (k.on == me) && race.clock - k.time < 2.4) {
+        let (line, c) = match (hit.by == me, hit.blocked) {
+            (true, false) => (format!("{} {}!", tr("GOT", "TRAFIONY:"), names[hit.on]), 0x7CE35B),
+            (true, true) => (format!("{} {}", names[hit.on], tr("HAD A SHIELD", "MA TARCZĘ")), 0x7FE3FF),
+            (false, false) => (format!("{} {}", names[hit.by], tr("GOT YOU!", "CIĘ DOPADA!")), 0xFF5A4D),
+            (false, true) => (tr("THE SHIELD HELD", "TARCZA ZADZIAŁAŁA").into(), 0x7FE3FF),
+        };
+        text_in(f, &line, mid, h * 0.2, 34.0 * s / scale(), color(c, 1.0), Align::Center, pane.w * 0.9);
+    }
+    if race.items && car.finished.is_none() && !race.out(me) {
         // What was picked up, and the key that uses it.
         let c = vec2(left + 62.0 * s, 276.0 * s);
         draw_circle(c.x, c.y, 41.0 * s, color(INK, 0.9));
@@ -236,7 +288,7 @@ fn minimap(race: &Race, paint: &[usize], me: usize, pane: Pane, s: f32) {
             draw_line(a.x, a.y, b.x, b.y, width * s, c);
         }
     }
-    for i in (0..race.cars.len()).filter(|&i| i != me).chain([me]) {
+    for i in (0..race.cars.len()).filter(|&i| i != me).chain([me]).filter(|&i| !race.out(i)) {
         let p = at(race.cars[i].pos);
         let r = if i == me { 7.0 } else { 5.0 } * s;
         draw_circle(p.x, p.y, r + 2.0 * s, if i == me { WHITE } else { color(INK, 1.0) });
@@ -253,7 +305,10 @@ pub fn results(v: &View, race: &Race, paint: &[usize], me: usize, names: &[Strin
     let (x, y) = ((w - pw) / 2.0, (h - ph) / 2.0);
     panel(x, y, pw, ph);
     let place = race.position(me);
+    let battle = race.is_battle();
     let title = match place {
+        1 if battle => format!("{} {}!", names[me], tr("WINS THE BATTLE", "WYGRYWA BITWĘ")),
+        3 | 4 if battle => tr("KNOCKED OUT", "POLEGŁEŚ W BOJU").into(),
         1 => format!("{} {}!", names[me], tr("WINS", "WYGRYWA")),
         2 => tr("SO CLOSE!", "BYŁO BLISKO!").into(),
         3 => tr("THIRD PLACE", "TRZECIE MIEJSCE").into(),
@@ -266,7 +321,10 @@ pub fn results(v: &View, race: &Race, paint: &[usize], me: usize, names: &[Strin
         text(f, ordinal(k + 1), x + 50.0 * s, ry, 32.0, c, Align::Left);
         draw_rectangle(x + 138.0 * s, ry - 24.0 * s, 26.0 * s, 26.0 * s, color(CAR_COLORS[paint[i]], 1.0));
         text(f, &names[i], x + 182.0 * s, ry, 32.0, c, Align::Left);
-        let time = race.cars[i].finished.map(clock).unwrap_or_else(|| tr("RACING", "W TRASIE").into());
+        let time = if battle {
+            for l in 0..race.lives[i] { balloon(vec2(x + pw - 64.0 * s - l as f32 * 40.0 * s, ry - 12.0 * s), 14.0 * s, CAR_COLORS[paint[i]]); }
+            race.gone[i].map(clock).unwrap_or_default()
+        } else { race.cars[i].finished.map(clock).unwrap_or_else(|| tr("RACING", "W TRASIE").into()) };
         text(f, &time, x + pw - 50.0 * s - extra, ry, 32.0, c, Align::Right);
         if let Some(cup) = cup {
             text(f, &format!("+{}", gains[i]), x + pw - 140.0 * s, ry, 32.0, color(0x7CE35B, 1.0), Align::Right);
@@ -276,6 +334,7 @@ pub fn results(v: &View, race: &Race, paint: &[usize], me: usize, names: &[Strin
     let best = race.cars[me].laps.iter().copied().fold(f32::MAX, f32::min);
     let note = match cup {
         Some(c) => format!("{} {}/{}", tr("CHAMPIONSHIP: RACE", "MISTRZOSTWA: WYŚCIG"), c.round + 1, c.races),
+        None if battle => tr("THE LAST CAR ON THE TABLE WINS", "WYGRYWA OSTATNI NA STOLE").into(),
         None => format!("{} {}", tr("YOUR BEST LAP", "TWOJE NAJLEPSZE OKRĄŻENIE"), clock(best)),
     };
     text(f, &note, w / 2.0, y + 350.0 * s, 24.0, color(0xBFE3FF, 1.0), Align::Center);
@@ -487,10 +546,10 @@ pub fn menu(v: &View, track: &str, name: &str, chosen: usize, level: Difficulty,
     text(f, &format!("{}: {name}", tr("DRIVER", "KIEROWCA")), w / 2.0, h * 0.25 + 92.0 * s, 28.0, color(0xBFE3FF, 1.0), Align::Center);
     text(f, &format!("{}{}", car_name(chosen), car_note(chosen)), w / 2.0, h * 0.5 + 104.0 * s, 32.0, color(CAR_COLORS[chosen], 1.0), Align::Center);
     text(f, &rules(level, laps), w / 2.0, h * 0.5 + 148.0 * s, 32.0, WHITE, Align::Center);
-    text(f, tr("ENTER  RACE     2  TWO PLAYERS     C  TIME TRIAL     G  NETWORK GAME", "ENTER  WYŚCIG     2  DWÓCH GRACZY     C  JAZDA NA CZAS     G  GRA SIECIOWA"), w / 2.0, h * 0.5 + 196.0 * s, 32.0, color(0x7CE35B, 1.0), Align::Center);
+    text(f, tr("ENTER  RACE     2  TWO PLAYERS     C  TIME TRIAL     B  BATTLE     G  NETWORK GAME", "ENTER  WYŚCIG     2  DWÓCH GRACZY     C  JAZDA NA CZAS     B  BITWA     G  GRA SIECIOWA"), w / 2.0, h * 0.5 + 196.0 * s, 32.0, color(0x7CE35B, 1.0), Align::Center);
     if let Some(g) = &more.goal { text(f, &format!("{}  {g}", tr("TO UNLOCK:", "DO ZDOBYCIA:")), w / 2.0, h - 96.0 * s, 19.0, color(0xFFC9A8, 1.0), Align::Center); }
     let mirror = match more.mirror { Some(true) => tr("     X  MIRROR: ON", "     X  LUSTRO: TAK"), Some(false) => tr("     X  MIRROR: OFF", "     X  LUSTRO: NIE"), None => "" };
-    text(f, &format!("{}{mirror}{}", tr("TAB  MAPS     N  NAME     LEFT / RIGHT  CAR     UP / DOWN  DIFFICULTY     L  LAPS", "TAB  MAPY     N  IMIĘ     LEWO / PRAWO  AUTO     GÓRA / DÓŁ  POZIOM     L  OKRĄŻENIA"), tr("     T  PO POLSKU", "     T  ENGLISH")), w / 2.0, h - 60.0 * s, 20.0, WHITE, Align::Center);
+    text(f, &format!("{}{mirror}{}", tr("TAB  MAPS     N  NAME     LEFT / RIGHT  CAR     UP / DOWN  DIFFICULTY     L  LAPS     V  BATTLE FOR TWO", "TAB  MAPY     N  IMIĘ     LEWO / PRAWO  AUTO     GÓRA / DÓŁ  POZIOM     L  OKRĄŻENIA     V  BITWA DLA DWÓCH"), tr("     T  PO POLSKU", "     T  ENGLISH")), w / 2.0, h - 60.0 * s, 20.0, WHITE, Align::Center);
     text(f, tr(
         "DRIVE  ARROWS OR WASD     HOP  SPACE     BONUS  E     BACK ON TRACK  R     MUSIC  M     FULLSCREEN  F     QUIT  ESC",
         "JAZDA  STRZAŁKI LUB WASD     SKOK  SPACJA     BONUS  E     POWRÓT NA TRASĘ  R     MUZYKA  M     PEŁNY EKRAN  F     WYJŚCIE  ESC",

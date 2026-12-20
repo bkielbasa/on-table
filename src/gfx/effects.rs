@@ -56,7 +56,12 @@ impl Effects {
             Event::Use(Item::Oil) => self.burst(pos, 8, 90.0, 6.0, 0.3, color(0x191A20, 0.7)),
             Event::Use(Item::Shield) | Event::Blocked => self.burst(pos, 16, 210.0, 4.0, 0.4, color(0x7FE3FF, 0.9)),
             Event::Spin => { self.burst(pos, 14, 200.0, 7.0, 0.5, color(0x191A20, 0.6)); if mine { self.shake = 5.0; } }
-            Event::Slowed => self.burst(pos, 12, 130.0, 6.0, 0.5, color(0x9BD35A, 0.8)),
+            Event::Slowed => self.burst(pos, 22, 190.0, 7.0, 0.6, color(0x9BD35A, 0.85)),
+            Event::Warp(from) => { for p in [from, pos] { self.burst(p, 22, 260.0, 5.0, 0.45, color(0x9B5DE5, 0.9)); self.burst(p, 10, 120.0, 4.0, 0.5, color(0x2EC4B6, 0.9)); } }
+            Event::Use(Item::Shock) => { self.burst(pos, 46, 620.0, 5.0, 0.32, color(0xFFD23F, 0.95)); if mine { self.shake = 7.0; } }
+            Event::Use(Item::Rocket) => self.burst(pos, 8, 140.0, 5.0, 0.3, color(0xFF8A1F, 0.9)),
+            Event::Life => self.burst(pos, 14, 240.0, 4.0, 0.5, color(0xFFFFFF, 0.95)),
+            Event::Out => { self.burst(pos, 40, 360.0, 9.0, 0.7, color(0x39415A, 0.8)); self.burst(pos, 20, 300.0, 4.0, 0.6, color(0xFFD54A, 1.0)); }
             _ => {}
         }
     }

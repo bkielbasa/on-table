@@ -5,11 +5,11 @@ use std::sync::Mutex;
 const RATE: f32 = 44100.0;
 
 #[derive(Clone, Copy, PartialEq)]
-pub enum Sfx { Beep, Go, Hop, Land, Hit, Clang, Splash, Boost, Fall, Lap, Win, Lose, Select, Spring, Pickup, Oops, Shield }
+pub enum Sfx { Beep, Go, Hop, Land, Hit, Clang, Splash, Boost, Fall, Lap, Win, Lose, Select, Spring, Pickup, Oops, Shield, Zap, Rocket }
 
 impl Sfx {
     fn length(self) -> f32 {
-        match self { Sfx::Win | Sfx::Lose => 1.4, Sfx::Go | Sfx::Fall => 0.8, Sfx::Boost | Sfx::Lap | Sfx::Spring | Sfx::Oops => 0.5, Sfx::Beep | Sfx::Clang | Sfx::Splash | Sfx::Pickup | Sfx::Shield => 0.3, _ => 0.16 }
+        match self { Sfx::Win | Sfx::Lose => 1.4, Sfx::Go | Sfx::Fall => 0.8, Sfx::Boost | Sfx::Lap | Sfx::Spring | Sfx::Oops | Sfx::Rocket => 0.5, Sfx::Beep | Sfx::Clang | Sfx::Splash | Sfx::Pickup | Sfx::Shield | Sfx::Zap => 0.3, _ => 0.16 }
     }
 }
 
@@ -152,6 +152,8 @@ impl Mixer {
                 Sfx::Pickup => tune(&[84, 88, 91, 96], 0.06),
                 Sfx::Shield => tune(&[72, 79, 84], 0.09),
                 Sfx::Oops => 520.0 - 620.0 * t + 70.0 * (t * 60.0).sin(),
+                Sfx::Zap => 1500.0 - 3000.0 * t + 350.0 * (t * 110.0).sin(),
+                Sfx::Rocket => 420.0 + 700.0 * t,
                 Sfx::Win => tune(&[72, 76, 79, 84, 79, 84, 88], 0.13),
                 Sfx::Lose => tune(&[67, 64, 60, 55], 0.22),
             };
@@ -159,7 +161,7 @@ impl Mixer {
             let w = match v.kind {
                 Sfx::Land | Sfx::Hit => triangle(v.phase) * 0.7 + n * 0.45 * fade,
                 Sfx::Splash => n * 0.5,
-                Sfx::Boost => n * 0.35 + square(v.phase, 0.25) * 0.25,
+                Sfx::Boost | Sfx::Rocket => n * 0.35 + square(v.phase, 0.25) * 0.25,
                 Sfx::Clang => (v.phase * TAU).sin() * 0.4 + (v.phase * TAU * 1.51).sin() * 0.3,
                 Sfx::Fall | Sfx::Spring | Sfx::Oops => triangle(v.phase) * 0.6,
                 _ => square(v.phase, 0.5) * 0.35,

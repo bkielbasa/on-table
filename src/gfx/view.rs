@@ -194,7 +194,7 @@ impl View {
         let flat = t.decks.len() + t.props.iter().filter(|p| p.kind.is_flat()).count() + t.springs.len() + t.puddles.len();
         for s in &self.sprites[..flat] { s.draw(view); }
         fx.draw_ground(view, &self.cereal);
-        for s in &race.slicks { slick(s.pos, s.age); }
+        for s in race.slicks.iter().filter(|s| !s.fake) { slick(s.pos, s.age); }
         for s in &self.sprites[flat..] { s.draw(view); }
         for l in &self.labels {
             let text = tr(l.text.0, l.text.1);
@@ -253,16 +253,29 @@ impl View {
         for g in &t.winds { wind(g, race.clock, t.theme == Theme::Bathroom); }
 
         for (k, &p) in t.crates.iter().enumerate() {
-            if race.items && race.crates[k] == 0.0 && view.contains(p) { bonus_box(p, race.clock, k); }
+            if race.items && race.crates[k] == 0.0 && view.contains(p) { bonus_box(p, race.clock, k, 0xE8453C); }
         }
+        // A trap is a box with a ribbon of the wrong colour.
+        for (k, s) in race.slicks.iter().enumerate().filter(|s| s.1.fake) { bonus_box(s.pos, race.clock, k + 7, 0x9B3FD0); }
         if let Some((g, p)) = look.ghost { self.car(&self.cars[p], g.pos, g.heading, g.z, None, 0.0, t, Color::new(1.0, 1.0, 1.0, 0.42), false); }
         let mut order: Vec<usize> = (0..race.cars.len()).collect();
         order.sort_by(|&a, &b| place(a).2.total_cmp(&place(b).2));
         // Names are written afterwards, straight onto the window, so that a mirror does not turn the letters round.
         let mut notes: Vec<(&str, Vec2, f32, u32)> = vec![];
         for i in order {
+            if race.out(i) { continue; }
             let (p, h, z) = place(i);
             let c = &race.cars[i];
+            if race.is_battle() && c.falling.is_none() {
+                // One balloon for each life, tied to the back of the car.
+                let (back, n) = (Vec2::from_angle(h), race.lives[i] as f32);
+                for k in 0..race.lives[i] {
+                    let sway = 0.25 * (race.clock * 3.0 + k as f32 * 2.1 + i as f32).sin();
+                    let b = p - (back * 54.0).rotate(Vec2::from_angle((k as f32 - (n - 1.0) / 2.0) * 0.5 + sway)) - vec2(0.0, z * 0.2);
+                    draw_line(p.x - back.x * 16.0, p.y - back.y * 16.0, b.x, b.y, 1.5, color(0xFFFFFF, 0.8));
+                    hud::balloon(b, 13.0, CAR_COLORS[paint[i]]);
+                }
+            }
             let tint = if c.slow > 0.0 { Color::new(0.6, 1.0, 0.55, 1.0) } else { WHITE };
             self.car(&self.cars[paint[i]], p, h, z, c.falling, c.ghost, t, tint, true);
             if c.shield > 0.0 && c.falling.is_none() {
@@ -272,6 +285,7 @@ impl View {
                 draw_circle(p.x, p.y, r, color(0x7FE3FF, 0.16 * a));
                 draw_circle_lines(p.x, p.y, r, 4.0, color(0x7FE3FF, 0.85 * a));
             }
+            if c.slow > 0.0 && c.falling.is_none() { hud::item_icon(on_table::sim::Item::Snail, vec2(p.x, p.y - 50.0 - 3.0 * (race.clock * 8.0).sin()), 15.0); }
             let start = (race.player == Some(i) || race.second == Some(i)) && race.clock < 5.0;
             if start {
                 let y = p.y - 62.0 - 6.0 * (race.clock * 7.0).sin().abs();
@@ -281,6 +295,14 @@ impl View {
                 if start { notes.push((tag, vec2(p.x, p.y - 88.0), 1.0, CAR_COLORS[paint[i]])); }
                 else if i != focus { notes.push((tag, vec2(p.x, p.y - 50.0), 0.7, CAR_COLORS[paint[i]])); }
             }
+        }
+        for s in &race.shots {
+            let d = s.vel.normalize_or_zero();
+            let (tail, flame) = (s.pos - d * 26.0, s.pos - d * (34.0 + 8.0 * (race.clock * 60.0).sin().abs()));
+            draw_line(tail.x + 4.0, tail.y + 6.0, s.pos.x + 4.0, s.pos.y + 6.0, 8.0, Color::new(0.0, 0.0, 0.0, 0.3));
+            draw_line(flame.x, flame.y, tail.x, tail.y, 6.0, color(0xFFD23F, 0.9));
+            draw_line(tail.x, tail.y, s.pos.x, s.pos.y, 8.0, color(0xE6EEF5, 1.0));
+            draw_circle(s.pos.x, s.pos.y, 5.0, color(0xE8453C, 1.0));
         }
         fx.draw_air();
         self.steam(t, race.clock, view);
@@ -382,15 +404,15 @@ impl View {
 }
 
 /// A wrapped box with a bonus inside.
-fn bonus_box(p: Vec2, time: f32, k: usize) {
+fn bonus_box(p: Vec2, time: f32, k: usize, ribbon: u32) {
     let a = 0.25 * (time * 2.2 + k as f32).sin();
     let size = 42.0 * (1.0 + 0.07 * (time * 5.0 + k as f32 * 1.7).sin());
     let rect = |at: Vec2, w: f32, h: f32, c: Color| draw_rectangle_ex(at.x, at.y, w, h, DrawRectangleParams { offset: vec2(0.5, 0.5), rotation: a, color: c });
     rect(p + SHADOW_DIR * 9.0, size + 6.0, size + 6.0, Color::new(0.0, 0.0, 0.0, 0.3));
     rect(p, size + 7.0, size + 7.0, color(0x1B1F2A, 1.0));
     rect(p, size, size, color(0xFFC93C, 1.0));
-    rect(p, size, 9.0, color(0xE8453C, 1.0));
-    rect(p, 9.0, size, color(0xE8453C, 1.0));
+    rect(p, size, 9.0, color(ribbon, 1.0));
+    rect(p, 9.0, size, color(ribbon, 1.0));
     draw_circle(p.x, p.y, 7.5, color(0xFFF3DC, 1.0));
 }
 
