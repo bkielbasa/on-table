@@ -39,6 +39,8 @@ Gamepads, other maps, Windows and macOS builds.
 - A fourth map, the garage, with magnets, saw blades and a crossing.
 - A championship over all maps (`src/cup.rs`), alone or over the network. The host counts the points and sends them out.
 - A fifth map, the garden, locked until a race has been won on every earlier map (`tracks::open`), and a map selector with a small picture of each map.
+- Two more locked maps, the living room and the playroom. Their roads were drawn by hand; the scenery beside them was placed by a script into the free space.
+- Programs for Linux, Windows and macOS are built by `.github/workflows/build.yml`; the game keeps its files in the usual folder of each system (`profile::default_path`).
 - Bonuses: boxes placed by `Track::place_crates` give a turbo, an oil slick, a shield or a snail (`sim::Item`). Each computer decides for the cars it looks after; `CarState` carries a use counter, the item and its target, so nothing extra is sent.
 - Split screen for two (`Race::second`, two cameras in `View`, `hud::Pane`), a time trial with a recorded ghost (`ghost.rs`, `Race::alone`), and prizes kept as notes in `progress.rs`: three cars with their own handling (`sim::Tune`, chosen by paint number) and a mirror mode that only flips the picture and the steering.
 - Network races for up to 4 people (`src/net.rs`): the host runs the race and the computer drivers, and each player's own
