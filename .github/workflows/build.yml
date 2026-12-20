@@ -4,7 +4,7 @@ name: Build
 # Pushing a tag such as v1.0 also publishes them as a release.
 on:
   push:
-    branches: [main]
+    branches: [master]
     tags: ['v*']
   pull_request:
   workflow_dispatch:
