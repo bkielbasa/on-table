@@ -712,6 +712,11 @@ async fn main() {
         // While typing, letters are letters.
         let typing = matches!(screen, Screen::Name | Screen::Online);
         if is_key_pressed(M) && !typing { audio::toggle_music(); }
+        audio::song(match screen {
+            Screen::Race | Screen::Paused if game.battle => audio::BATTLE_SONG,
+            Screen::Race | Screen::Paused => audio::race_song(game.map),
+            _ => 0,
+        });
         if is_key_pressed(F11) || is_key_pressed(F) && !typing { fullscreen = !fullscreen; set_fullscreen(fullscreen); }
         let enter = pressed(&[Enter, KpEnter]);
         let escape = is_key_pressed(Escape);

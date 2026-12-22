@@ -1,5 +1,6 @@
-// Thin bridge: miniaudio opens the sound device and asks Rust for samples.
-#define MA_NO_DECODING
+// Thin bridge: miniaudio opens the sound device, asks Rust for samples and unpacks the music for it.
+#define MA_NO_WAV
+#define MA_NO_FLAC
 #define MA_NO_ENCODING
 #define MA_NO_GENERATION
 #define MA_NO_ENGINE
@@ -11,6 +12,28 @@
 extern void ontable_mix(float *out, unsigned int frames);
 
 static ma_device device;
+static ma_decoder music;
+static int playing;
+
+// Both of these are called from the mixer only, so never at the same time.
+int ontable_music_open(const void *data, size_t size) {
+    if (playing) { ma_decoder_uninit(&music); playing = 0; }
+    ma_decoder_config c = ma_decoder_config_init(ma_format_f32, 2, 44100);
+    playing = ma_decoder_init_memory(data, size, &c, &music) == MA_SUCCESS;
+    return playing;
+}
+
+// Fills the buffer with stereo frames, starting the tune again whenever it ends.
+void ontable_music_read(float *out, unsigned int frames) {
+    unsigned int done = 0, empty = 0;
+    while (playing && done < frames && empty < 2) {
+        ma_uint64 got = 0;
+        ma_decoder_read_pcm_frames(&music, out + done * 2, frames - done, &got);
+        done += (unsigned int)got;
+        if (got == 0) { empty++; ma_decoder_seek_to_pcm_frame(&music, 0); } else empty = 0;
+    }
+    memset(out + done * 2, 0, (frames - done) * 2 * sizeof(float));
+}
 
 static void on_data(ma_device *d, void *out, const void *in, ma_uint32 frames) {
     (void)d; (void)in;

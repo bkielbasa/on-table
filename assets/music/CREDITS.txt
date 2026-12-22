@@ -1,0 +1,13 @@
+Music in On Table. All of it is released under Creative Commons Zero (CC0 1.0, public domain):
+https://creativecommons.org/publicdomain/zero/1.0/
+
+menu.mp3    "Ending"     from "5 Chiptunes (Action)" by Juhani Junkala
+race1.mp3   "Level 1"    from the same collection
+race2.mp3   "Level 2"    from the same collection
+race3.mp3   "Level 3"    from the same collection
+            https://opengameart.org/content/5-chiptunes-action
+battle.mp3  "Boss Fight" from "4 Chiptunes (Adventure)" by Juhani Junkala
+            https://opengameart.org/content/4-chiptunes-adventure
+
+Juhani Junkala: https://juhanijunkala.com/
+The files were converted to MP3; nothing else was changed.

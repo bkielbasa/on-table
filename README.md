@@ -117,6 +117,7 @@ Raise `VERSION` in `src/net.rs` whenever a map or the driving changes, so that d
 
 ## Credits
 - Cars: Racing Pack by Kenney (www.kenney.nl), CC0
+- Music: chiptunes by Juhani Junkala (juhanijunkala.com), CC0; the list is in `assets/music/CREDITS.txt`
 - Lettering: Paytone One, SIL Open Font License
 - Sound output: miniaudio by David Reid, public domain or MIT-0
 - Everything else, the three cars to unlock included, is drawn and synthesised by the game itself

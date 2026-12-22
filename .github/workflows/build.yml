@@ -74,6 +74,7 @@ jobs:
           dir=on-table-${{ matrix.name }}
           mkdir "$dir"
           cp README.md assets/LICENSE-PaytoneOne.txt assets/cars/LICENSE-kenney.txt "$dir"
+          cp assets/music/CREDITS.txt "$dir/MUSIC-CREDITS.txt"
           if [ "$RUNNER_OS" = Windows ]; then
             cp target/release/on-table.exe "$dir"
             7z a "$dir.zip" "$dir"

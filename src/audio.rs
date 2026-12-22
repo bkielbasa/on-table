@@ -1,4 +1,4 @@
-//! All sound is synthesised: effects, engine and an NES-flavoured tune.
+//! Effects and engine are synthesised; the music is recorded and unpacked as it plays.
 use std::f32::consts::TAU;
 use std::sync::Mutex;
 
@@ -71,29 +71,49 @@ struct Mixer {
     squeal: f32,
     seed: u32,
     music_on: bool,
-    beat: f32,
-    lead: f32,
-    bass: f32,
+    song: usize,
+    /// The tune the decoder holds, how far it has faded in, and room for its samples.
+    playing: Option<usize>,
+    fade: f32,
+    tune: Vec<f32>,
     quiet: bool,
 }
 
 static MIXER: Mutex<Mixer> = Mutex::new(Mixer {
     voices: Vec::new(), engine: (0.0, 0.0, 0.0), motor: Engine::new(), skid: 0.0, squeal: 0.0, seed: 1,
-    music_on: true, beat: 0.0, lead: 0.0, bass: 0.0, quiet: false,
+    music_on: true, song: 0, playing: None, fade: 0.0, tune: Vec::new(), quiet: false,
 });
 
-extern "C" { fn ontable_audio_start() -> i32; }
+extern "C" {
+    fn ontable_audio_start() -> i32;
+    fn ontable_music_open(data: *const u8, size: usize) -> i32;
+    fn ontable_music_read(out: *mut f32, frames: u32);
+}
 
 /// Called by the sound device for more stereo samples.
 #[no_mangle]
 extern "C" fn ontable_mix(out: *mut f32, frames: u32) {
     let out = unsafe { std::slice::from_raw_parts_mut(out, frames as usize * 2) };
     if let Ok(mut m) = MIXER.lock() {
-        for f in out.chunks_exact_mut(2) {
-            let s = m.next();
-            f[0] = s;
-            f[1] = s;
+        let mut tune = std::mem::take(&mut m.tune);
+        tune.clear();
+        tune.resize(out.len(), 0.0);
+        if m.music_on {
+            if m.playing != Some(m.song) {
+                let data = TRACKS[m.song].0;
+                unsafe { ontable_music_open(data.as_ptr(), data.len()); }
+                (m.playing, m.fade) = (Some(m.song), 0.0);
+            }
+            unsafe { ontable_music_read(tune.as_mut_ptr(), frames); }
         }
+        let gain = TRACKS[m.song].1;
+        for (f, t) in out.chunks_exact_mut(2).zip(tune.chunks_exact(2)) {
+            let s = m.next();
+            m.fade = (m.fade + 1.0 / (0.4 * RATE)).min(1.0);
+            let vol = gain * m.fade * if m.quiet { 0.55 } else { 1.0 };
+            (f[0], f[1]) = (((s + t[0] * vol) * 1.1).tanh(), ((s + t[1] * vol) * 1.1).tanh());
+        }
+        m.tune = tune;
     }
 }
 
@@ -105,15 +125,26 @@ pub fn play(kind: Sfx, gain: f32) {
 }
 pub fn engine(speed: f32, loud: f32, squeal: f32) { MIXER.lock().unwrap().engine = (speed, loud, squeal); }
 pub fn toggle_music() { let mut m = MIXER.lock().unwrap(); m.music_on = !m.music_on; }
+/// Which tune plays: 0 in the menus, then those for races, the last one for battles. A new one starts from its beginning.
+pub fn song(k: usize) {
+    let mut m = MIXER.lock().unwrap();
+    m.song = k.min(TRACKS.len() - 1);
+}
+/// The tune for a race on the given map, and the one for battles.
+pub fn race_song(map: usize) -> usize { 1 + map % (TRACKS.len() - 2) }
+pub const BATTLE_SONG: usize = TRACKS.len() - 1;
 /// Turns the tune down while the race is on.
 pub fn quiet(on: bool) { MIXER.lock().unwrap().quiet = on; }
 
-// One eighth note per entry, as MIDI numbers; 0 is a rest.
-const LEAD: [u8; 64] = [
-    76, 0, 79, 76, 72, 0, 74, 76, 72, 0, 69, 72, 76, 0, 74, 72, 69, 0, 72, 77, 76, 74, 72, 0, 71, 74, 79, 0, 78, 79, 74, 71,
-    76, 76, 79, 84, 0, 79, 76, 0, 81, 0, 79, 76, 72, 0, 76, 79, 77, 0, 76, 74, 72, 69, 72, 0, 74, 71, 74, 79, 83, 0, 79, 0,
+/// The tunes: the menus, three for races and one for battles.
+/// Each with the loudness it is played at, so that all of them sound about as loud. Who wrote them: `assets/music/CREDITS.txt`.
+const TRACKS: [(&[u8], f32); 5] = [
+    (include_bytes!("../assets/music/menu.mp3"), 0.269),
+    (include_bytes!("../assets/music/race1.mp3"), 0.141),
+    (include_bytes!("../assets/music/race2.mp3"), 0.141),
+    (include_bytes!("../assets/music/race3.mp3"), 0.141),
+    (include_bytes!("../assets/music/battle.mp3"), 0.234),
 ];
-const ROOTS: [u8; 8] = [48, 45, 41, 43, 48, 45, 41, 43];
 
 fn pitch(midi: u8) -> f32 { 440.0 * 2f32.powf((midi as f32 - 69.0) / 12.0) }
 fn square(p: f32, duty: f32) -> f32 { if p.fract() < duty { 1.0 } else { -1.0 } }
@@ -172,24 +203,7 @@ impl Mixer {
         voices.retain(|v| v.t < v.kind.length());
         self.voices = voices;
 
-        if self.music_on {
-            const EIGHTH: f32 = 60.0 / 152.0 / 2.0;
-            self.beat = (self.beat + dt / EIGHTH) % 64.0;
-            let i = self.beat as usize;
-            let (f, sec) = (self.beat.fract(), self.beat.fract() * EIGHTH);
-            let vol = if self.quiet { 0.45 } else { 0.8 };
-            if LEAD[i] > 0 {
-                self.lead = (self.lead + pitch(LEAD[i]) * dt) % 64.0;
-                s += square(self.lead, 0.25) * 0.06 * (1.0 - f * 0.75) * vol;
-            }
-            let root = ROOTS[i / 8] + if i % 2 == 1 { 12 } else { 0 };
-            self.bass = (self.bass + pitch(root) * dt) % 64.0;
-            s += triangle(self.bass) * 0.13 * (1.0 - f * 0.4).min(f * 60.0) * vol;
-            let hit = if i % 4 == 2 { 0.07 * (-sec * 28.0).exp() } else { 0.022 * (-sec * 90.0).exp() };
-            s += self.noise() * hit * vol;
-            if i % 4 == 0 { s += (sec * (150.0 - sec * 400.0).max(40.0) * TAU).sin() * 0.16 * (-sec * 18.0).exp() * vol; }
-        }
-        (s * 1.1).tanh()
+        s
     }
 }
 
@@ -221,6 +235,19 @@ mod tests {
         for at in SHIFT_UP {
             let (_, shifts) = listen(4.0, |t| at + 0.03 * (t * 12.0).sin());
             assert!(shifts <= 3, "{shifts} changes around {at}");
+        }
+    }
+
+    #[test]
+    fn every_tune_unpacks_and_is_about_as_loud_as_the_others() {
+        assert!((0..9).all(|m| (1..BATTLE_SONG).contains(&race_song(m))));
+        let _hold = MIXER.lock().unwrap();
+        for (k, (data, gain)) in TRACKS.iter().enumerate() {
+            assert!(unsafe { ontable_music_open(data.as_ptr(), data.len()) } != 0, "tune {k}");
+            let mut out = vec![0.0f32; 2 * 44100 * 20];
+            unsafe { ontable_music_read(out.as_mut_ptr(), 44100 * 20); }
+            let rms = (out.iter().map(|s| s * s).sum::<f32>() / out.len() as f32).sqrt() * gain;
+            assert!((0.03..0.12).contains(&rms), "tune {k} plays at {rms}");
         }
     }
 
